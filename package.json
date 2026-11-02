@@ -1,0 +1,11 @@
+{
+  "name": "webhooklab",
+  "private": true,
+  "packageManager": "pnpm@12.15.0",
+  "scripts": {
+    "dev:api": "pnpm --filter @webhooklab/api dev",
+    "typecheck": "pnpm -r typecheck",
+    "db:push": "pnpm --filter @webhooklab/api exec prisma db push",
+    "db:generate": "pnpm --filter @webhooklab/api exec prisma generate"
+  }
+}
