@@ -4,8 +4,11 @@
   "packageManager": "pnpm@12.15.0",
   "scripts": {
     "dev:api": "pnpm --filter @webhooklab/api dev",
+    "dev:worker": "pnpm --filter @webhooklab/worker dev",
     "typecheck": "pnpm -r typecheck",
-    "db:push": "pnpm --filter @webhooklab/api exec prisma db push",
-    "db:generate": "pnpm --filter @webhooklab/api exec prisma generate"
+    "db:generate": "pnpm --filter @webhooklab/db generate",
+    "db:push": "pnpm --filter @webhooklab/db db:push",
+    "db:reset": "pnpm --filter @webhooklab/db db:reset",
+    "db:studio": "pnpm --filter @webhooklab/db studio"
   }
 }

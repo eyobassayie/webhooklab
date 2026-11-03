@@ -1,0 +1,174 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Identity & tenancy ──────────────────────────────────────────────
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+model User {
+  id            String         @id @default(uuid()) @db.Uuid
+  email         String         @unique
+  passwordHash  String
+  createdAt     DateTime       @default(now())
+  memberships   Membership[]
+  refreshTokens RefreshToken[]
+}
+
+model Workspace {
+  id             String          @id @default(uuid()) @db.Uuid
+  name           String
+  createdAt      DateTime        @default(now())
+  memberships    Membership[]
+  endpoints      Endpoint[]
+  incomingEvents IncomingEvent[]
+  destinations   Destination[]
+  deliveries     Delivery[]
+}
+
+model Membership {
+  id          String         @id @default(uuid()) @db.Uuid
+  userId      String         @db.Uuid
+  workspaceId String         @db.Uuid
+  role        MembershipRole @default(MEMBER)
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace   Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, workspaceId])
+  @@index([workspaceId])
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ─── Inbound capture ─────────────────────────────────────────────────
+
+model Endpoint {
+  id             String          @id @default(uuid()) @db.Uuid
+  workspaceId    String          @db.Uuid
+  publicId       String          @unique @default(nanoid())
+  name           String
+  active         Boolean         @default(true)
+  expiresAt      DateTime?
+  createdAt      DateTime        @default(now())
+  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  incomingEvents IncomingEvent[]
+
+  @@index([workspaceId])
+}
+
+model IncomingEvent {
+  id          String     @id @default(uuid()) @db.Uuid
+  endpointId  String     @db.Uuid
+  workspaceId String     @db.Uuid
+  method      String
+  headers     Json
+  query       Json
+  rawBody     Bytes
+  contentType String?
+  sourceIp    String?
+  receivedAt  DateTime   @default(now())
+  endpoint    Endpoint   @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  deliveries  Delivery[]
+
+  @@index([endpointId, receivedAt])
+  @@index([workspaceId])
+}
+
+// ─── Outbound delivery ───────────────────────────────────────────────
+
+model Destination {
+  id              String     @id @default(uuid()) @db.Uuid
+  workspaceId     String     @db.Uuid
+  name            String
+  url             String
+  secretEncrypted String
+  active          Boolean    @default(true)
+  createdAt       DateTime   @default(now())
+  workspace       Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  deliveries      Delivery[]
+
+  @@index([workspaceId])
+}
+
+enum DeliveryStatus {
+  PENDING
+  QUEUED
+  PROCESSING
+  RETRY_SCHEDULED
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+model Delivery {
+  id             String            @id @default(uuid()) @db.Uuid
+  eventId        String            @db.Uuid
+  destinationId  String            @db.Uuid
+  workspaceId    String            @db.Uuid
+  status         DeliveryStatus    @default(PENDING)
+  attemptCount   Int               @default(0)
+  idempotencyKey String            @unique
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  event          IncomingEvent     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  destination    Destination       @relation(fields: [destinationId], references: [id], onDelete: Cascade)
+  workspace      Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  attempts       DeliveryAttempt[]
+
+  @@index([destinationId, status])
+  @@index([status, createdAt])
+  @@index([eventId])
+  @@index([workspaceId])
+}
+
+model DeliveryAttempt {
+  id              String    @id @default(uuid()) @db.Uuid
+  deliveryId      String    @db.Uuid
+  attemptNumber   Int
+  startedAt       DateTime  @default(now())
+  completedAt     DateTime?
+  responseStatus  Int?
+  durationMs      Int?
+  errorMessage    String?
+  responseHeaders Json?
+  responseBody    String?
+  attemptedAt     DateTime  @default(now())
+  delivery        Delivery  @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
+  @@unique([deliveryId, attemptNumber])
+}
+
+// ─── Transactional outbox ────────────────────────────────────────────
+
+model OutboxEvent {
+  id            String    @id @default(uuid()) @db.Uuid
+  aggregateType String
+  aggregateId   String
+  eventType     String
+  payload       Json
+  published     Boolean   @default(false)
+  publishedAt   DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([published, createdAt])
+}

@@ -1,32 +1,21 @@
-import express from "express";
-import { PrismaClient } from "@prisma/client";
+import { prisma } from "@webhooklab/db";
+import { env } from "./env";
+import { logger } from "./logger";
+import { redis } from "./redis";
+import { createApp } from "./app";
 
-const prisma = new PrismaClient();
-const app = express();
-app.use(express.json());
-
-app.get("/health", async (_req, res) => {
-  try {
-    await prisma.$queryRaw`SELECT 1`;
-    res.json({ status: "ok", database: "up" });
-  } catch (err) {
-    res.status(503).json({
-      status: "error",
-      database: "down",
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
+const server = createApp().listen(env.PORT, () => {
+  logger.info({ port: env.PORT }, `API listening on ${env.API_URL}`);
 });
 
-const port = Number(process.env.PORT ?? 4000);
-const server = app.listen(port, () => {
-  console.log(`API listening on http://localhost:${port}`);
-});
-
-const shutdown = async () => {
+let shuttingDown = false;
+async function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info({ signal }, "shutting down");
   server.close();
-  await prisma.$disconnect();
+  await Promise.allSettled([prisma.$disconnect(), redis.quit()]);
   process.exit(0);
-};
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+}
+process.on("SIGINT", () => void shutdown("SIGINT"));
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
