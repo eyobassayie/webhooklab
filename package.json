@@ -9,6 +9,7 @@
     "db:generate": "pnpm --filter @webhooklab/db generate",
     "db:push": "pnpm --filter @webhooklab/db db:push",
     "db:reset": "pnpm --filter @webhooklab/db db:reset",
-    "db:studio": "pnpm --filter @webhooklab/db studio"
+    "db:studio": "pnpm --filter @webhooklab/db studio",
+    "test": "pnpm -r test"
   }
 }

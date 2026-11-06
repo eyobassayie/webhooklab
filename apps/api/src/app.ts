@@ -1,9 +1,13 @@
 import express from "express";
+import cookieParser from "cookie-parser";
 import { pinoHttp } from "pino-http";
 import { prisma } from "@webhooklab/db";
 import { env } from "./env";
 import { logger } from "./logger";
 import { redis } from "./redis";
+import { resolveCorrelationId } from "./middleware/correlation-id";
+import { errorHandler, notFoundHandler } from "./middleware/error-handler";
+import { apiV1 } from "./routes";
 
 const CHECK_TIMEOUT_MS = 2_000;
 
@@ -28,26 +32,41 @@ async function check(fn: () => Promise<unknown>): Promise<"up" | "down"> {
 export function createApp() {
   const app = express();
   app.disable("x-powered-by");
-  app.use(pinoHttp({ logger }));
+  app.use(
+    pinoHttp({
+      logger,
+      genReqId: resolveCorrelationId,
+      customAttributeKeys: { reqId: "correlationId" },
+      // Bind correlationId onto req.log so every handler log line carries it.
+      quietReqLogger: true,
+    }),
+  );
+  app.use(cookieParser());
   app.use(express.json({ limit: env.MAX_REQUEST_SIZE }));
 
-  // Liveness: the process is up and serving requests.
+  // Infra probes stay unversioned so orchestrators don't depend on API versions.
   app.get("/health", (_req, res) => {
-    res.json({ status: "ok", uptime: process.uptime() });
+    res.json({ data: { status: "ok", uptime: process.uptime() } });
   });
 
-  // Readiness: dependencies are reachable.
   app.get("/ready", async (_req, res) => {
     const [database, redisStatus] = await Promise.all([
       check(() => prisma.$queryRaw`SELECT 1`),
       check(() => redis.ping()),
     ]);
-    const ready = database === "up" && redisStatus === "up";
-    res.status(ready ? 200 : 503).json({
-      status: ready ? "ready" : "not_ready",
-      checks: { database, redis: redisStatus },
-    });
+    const checks = { database, redis: redisStatus };
+    if (database === "up" && redisStatus === "up") {
+      res.json({ data: { status: "ready", checks } });
+    } else {
+      res.status(503).json({
+        error: { code: "NOT_READY", message: "One or more dependencies are unavailable", details: checks },
+      });
+    }
   });
 
+  app.use("/api/v1", apiV1);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
   return app;
 }
