@@ -1,13 +1,17 @@
-import express from "express";
+import express, { type Request } from "express";
+import cors from "cors";
 import cookieParser from "cookie-parser";
 import { pinoHttp } from "pino-http";
 import { prisma } from "@webhooklab/db";
 import { env } from "./env";
 import { logger } from "./logger";
 import { redis } from "./redis";
+import { noopRealtime, type Realtime } from "./realtime";
 import { resolveCorrelationId } from "./middleware/correlation-id";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler";
+import { createRateLimiter } from "./middleware/rate-limit";
 import { apiV1 } from "./routes";
+import { ingestRouter, publicIdOf } from "./routes/ingest.routes";
 
 const CHECK_TIMEOUT_MS = 2_000;
 
@@ -29,7 +33,29 @@ async function check(fn: () => Promise<unknown>): Promise<"up" | "down"> {
   }
 }
 
-export function createApp() {
+export interface AppOptions {
+  realtime?: Realtime;
+  rateLimit?: {
+    ingestPerMinute?: number;
+    authPerMinute?: number;
+    /** Redis key namespace; lets tests use isolated counters. */
+    prefix?: string;
+  };
+}
+
+export function createApp({ realtime = noopRealtime, rateLimit = {} }: AppOptions = {}) {
+  const prefix = rateLimit.prefix ?? "rl";
+  // Ingestion is limited per endpoint: many unrelated senders can share an IP.
+  const ingestLimiter = createRateLimiter({
+    limit: rateLimit.ingestPerMinute ?? env.RATE_LIMIT_INGEST_PER_MIN,
+    prefix: `${prefix}:ingest:`,
+    key: (req: Request) => publicIdOf(req),
+  });
+  const authLimiter = createRateLimiter({
+    limit: rateLimit.authPerMinute ?? env.RATE_LIMIT_AUTH_PER_MIN,
+    prefix: `${prefix}:auth:`,
+  });
+
   const app = express();
   app.disable("x-powered-by");
   app.use(
@@ -41,6 +67,11 @@ export function createApp() {
       quietReqLogger: true,
     }),
   );
+
+  // Public ingestion first: no CORS, cookies or JSON parsing touch its body.
+  app.use(ingestRouter(realtime, ingestLimiter));
+
+  app.use(cors({ origin: [env.APP_URL], credentials: true }));
   app.use(cookieParser());
   app.use(express.json({ limit: env.MAX_REQUEST_SIZE }));
 
@@ -64,7 +95,7 @@ export function createApp() {
     }
   });
 
-  app.use("/api/v1", apiV1);
+  app.use("/api/v1", apiV1(authLimiter));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

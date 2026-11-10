@@ -18,6 +18,8 @@ export const ApiEnvSchema = BaseEnvSchema.extend({
   APP_URL: z.url(),
   API_URL: z.url(),
   MAX_REQUEST_SIZE: z.coerce.number().int().positive().default(MAX_REQUEST_SIZE),
+  RATE_LIMIT_INGEST_PER_MIN: z.coerce.number().int().positive().default(60),
+  RATE_LIMIT_AUTH_PER_MIN: z.coerce.number().int().positive().default(60),
 });
 export type ApiEnv = z.infer<typeof ApiEnvSchema>;
 

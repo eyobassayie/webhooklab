@@ -8,4 +8,7 @@ export function loadTestEnv() {
   if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
   process.env.NODE_ENV = "test";
   process.env.LOG_LEVEL = process.env.TEST_LOG_LEVEL ?? "silent";
+  // Suites make many requests from one IP; rate limiting has its own test.
+  process.env.RATE_LIMIT_INGEST_PER_MIN = "100000";
+  process.env.RATE_LIMIT_AUTH_PER_MIN = "100000";
 }

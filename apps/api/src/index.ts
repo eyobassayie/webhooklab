@@ -2,9 +2,11 @@ import { prisma } from "@webhooklab/db";
 import { env } from "./env";
 import { logger } from "./logger";
 import { redis } from "./redis";
-import { createApp } from "./app";
+import { createServer } from "./server";
 
-const server = createApp().listen(env.PORT, () => {
+const { httpServer, io } = createServer();
+
+httpServer.listen(env.PORT, () => {
   logger.info({ port: env.PORT }, `API listening on ${env.API_URL}`);
 });
 
@@ -13,7 +15,7 @@ async function shutdown(signal: string) {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info({ signal }, "shutting down");
-  server.close();
+  await new Promise<void>((resolve) => io.close(() => resolve())); // also closes httpServer
   await Promise.allSettled([prisma.$disconnect(), redis.quit()]);
   process.exit(0);
 }

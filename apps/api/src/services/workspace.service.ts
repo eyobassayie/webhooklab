@@ -2,6 +2,13 @@ import { prisma, type MembershipRole } from "@webhooklab/db";
 import type { CreateWorkspaceInput } from "@webhooklab/shared";
 import { notFound } from "../lib/errors";
 
+export async function findMembership(userId: string, workspaceId: string) {
+  return prisma.membership.findUnique({
+    where: { userId_workspaceId: { userId, workspaceId } },
+    select: { workspaceId: true, role: true },
+  });
+}
+
 export async function listForUser(userId: string) {
   const memberships = await prisma.membership.findMany({
     where: { userId },

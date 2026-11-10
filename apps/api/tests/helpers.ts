@@ -40,3 +40,26 @@ export function expectError(res: request.Response, status: number, code: string)
     error: expect.objectContaining({ code, message: expect.any(String) }),
   });
 }
+
+/** Auth + workspace headers for workspace-scoped routes. */
+export const scoped = (user: RegisteredUser, workspaceId = user.workspace.id) => ({
+  ...bearer(user.accessToken),
+  "x-workspace-id": workspaceId,
+});
+
+export interface CreatedEndpoint {
+  id: string;
+  publicId: string;
+  name: string;
+  active: boolean;
+  url: string;
+}
+
+export async function createEndpoint(user: RegisteredUser, body: Record<string, unknown> = {}) {
+  const res = await api()
+    .post("/api/v1/endpoints")
+    .set(scoped(user))
+    .send({ name: "Test endpoint", ...body });
+  expect(res.status).toBe(201);
+  return res.body.data as CreatedEndpoint;
+}

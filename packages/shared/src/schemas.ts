@@ -14,13 +14,6 @@ export type DeliveryStatus = z.infer<typeof DeliveryStatus>;
 export const MembershipRole = z.enum(["OWNER", "ADMIN", "MEMBER"]);
 export type MembershipRole = z.infer<typeof MembershipRole>;
 
-/** Inbound capture endpoint (receives webhooks at /in/:publicId). */
-export const CreateEndpointSchema = z.object({
-  name: z.string().trim().min(1).max(100),
-  expiresAt: z.coerce.date().optional(),
-});
-export type CreateEndpointInput = z.infer<typeof CreateEndpointSchema>;
-
 /** Outbound destination that captured events are forwarded to. */
 export const CreateDestinationSchema = z.object({
   name: z.string().trim().min(1).max(100),
