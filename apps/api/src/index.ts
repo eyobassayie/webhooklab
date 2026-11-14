@@ -4,6 +4,10 @@ import { logger } from "./logger";
 import { redis } from "./redis";
 import { createServer } from "./server";
 
+if (env.ALLOW_PRIVATE_DESTINATIONS) {
+  logger.warn("ALLOW_PRIVATE_DESTINATIONS is enabled: destinations may target private/loopback addresses");
+}
+
 const { httpServer, io } = createServer();
 
 httpServer.listen(env.PORT, () => {

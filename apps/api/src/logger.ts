@@ -17,14 +17,22 @@ export const REDACT_PATHS = [
   "*.token",
   "*.accessToken",
   "*.refreshToken",
+  "secret",
+  "secretEncrypted",
   "*.secret",
   "*.secretEncrypted",
+  "*.*.secret",
+  "*.*.secretEncrypted",
+  "encryptionKey",
+  "*.encryptionKey",
   "*.authorization",
 ];
+
+export const redactOptions = { paths: REDACT_PATHS, censor: "[REDACTED]" };
 
 export const logger = pino({
   level: env.LOG_LEVEL,
   base: { service: "api" },
-  redact: { paths: REDACT_PATHS, censor: "[REDACTED]" },
+  redact: redactOptions,
   timestamp: pino.stdTimeFunctions.isoTime,
 });

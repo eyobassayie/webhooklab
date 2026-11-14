@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@webhooklab/db": "workspace:*",
+    "@webhooklab/security": "workspace:*",
     "@webhooklab/shared": "workspace:*",
     "bcryptjs": "^3.0.3",
     "cookie": "^2.0.2",

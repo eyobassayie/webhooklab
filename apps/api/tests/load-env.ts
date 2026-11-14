@@ -11,4 +11,6 @@ export function loadTestEnv() {
   // Suites make many requests from one IP; rate limiting has its own test.
   process.env.RATE_LIMIT_INGEST_PER_MIN = "100000";
   process.env.RATE_LIMIT_AUTH_PER_MIN = "100000";
+  // SSRF protection is always strict under test, whatever the local .env says.
+  process.env.ALLOW_PRIVATE_DESTINATIONS = "false";
 }

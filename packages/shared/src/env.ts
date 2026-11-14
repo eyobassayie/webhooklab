@@ -9,7 +9,19 @@ const BaseEnvSchema = z.object({
   ENCRYPTION_KEY: z
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, "must be 64 hex chars (32 bytes)"),
+  /**
+   * Local-demo override that lets destinations point at private/loopback
+   * addresses. Strictly false unless set to "true"; refused in production.
+   */
+  ALLOW_PRIVATE_DESTINATIONS: z.stringbool().default(false),
 });
+
+const noPrivateDestinationsInProduction = (env: { NODE_ENV: string; ALLOW_PRIVATE_DESTINATIONS: boolean }) =>
+  !(env.NODE_ENV === "production" && env.ALLOW_PRIVATE_DESTINATIONS);
+const productionMessage = {
+  message: "ALLOW_PRIVATE_DESTINATIONS must not be enabled in production",
+  path: ["ALLOW_PRIVATE_DESTINATIONS"],
+};
 
 export const ApiEnvSchema = BaseEnvSchema.extend({
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
@@ -20,10 +32,10 @@ export const ApiEnvSchema = BaseEnvSchema.extend({
   MAX_REQUEST_SIZE: z.coerce.number().int().positive().default(MAX_REQUEST_SIZE),
   RATE_LIMIT_INGEST_PER_MIN: z.coerce.number().int().positive().default(60),
   RATE_LIMIT_AUTH_PER_MIN: z.coerce.number().int().positive().default(60),
-});
+}).refine(noPrivateDestinationsInProduction, productionMessage);
 export type ApiEnv = z.infer<typeof ApiEnvSchema>;
 
-export const WorkerEnvSchema = BaseEnvSchema;
+export const WorkerEnvSchema = BaseEnvSchema.refine(noPrivateDestinationsInProduction, productionMessage);
 export type WorkerEnv = z.infer<typeof WorkerEnvSchema>;
 
 /** Parse env or exit the process with a readable list of problems. */

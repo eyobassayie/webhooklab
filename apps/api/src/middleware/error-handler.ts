@@ -1,6 +1,7 @@
 import type { ErrorRequestHandler, RequestHandler } from "express";
 import { ZodError } from "zod";
 import { Prisma } from "@webhooklab/db";
+import { SsrfError } from "@webhooklab/security";
 import { AppError, notFound } from "../lib/errors";
 
 interface ErrorBody {
@@ -27,6 +28,10 @@ function toError(err: unknown): { status: number; body: ErrorBody } {
         details: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
       },
     };
+  }
+
+  if (err instanceof SsrfError) {
+    return { status: 400, body: { code: err.code, message: err.message } };
   }
 
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
