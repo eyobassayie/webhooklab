@@ -1,20 +1,38 @@
-import { TEST_EMAIL_DOMAIN, loadTestEnv } from "./load-env";
+import { execFileSync } from "node:child_process";
+import { REPO_ROOT, loadTestEnv } from "./load-env";
 
-/** Removes only data created by tests (users on the test email domain). */
-async function cleanup() {
-  const { prisma } = await import("@webhooklab/db");
-  const users = await prisma.user.findMany({
-    where: { email: { endsWith: `@${TEST_EMAIL_DOMAIN}` } },
-    select: { id: true, memberships: { select: { workspaceId: true } } },
-  });
-  const workspaceIds = users.flatMap((u) => u.memberships.map((m) => m.workspaceId));
-  await prisma.workspace.deleteMany({ where: { id: { in: workspaceIds } } });
-  await prisma.user.deleteMany({ where: { id: { in: users.map((u) => u.id) } } });
-  await prisma.$disconnect();
-}
+const TABLES = [
+  "DeliveryAttempt",
+  "Delivery",
+  "OutboxEvent",
+  "IncomingEvent",
+  "Destination",
+  "Endpoint",
+  "RefreshToken",
+  "Membership",
+  "Workspace",
+  "User",
+];
 
+/** Creates/syncs the test database schema (plain db push, no reset) and empties it. */
 export default async function setup() {
   loadTestEnv();
-  await cleanup();
-  return cleanup;
+
+  try {
+    execFileSync("pnpm", ["--filter", "@webhooklab/db", "exec", "prisma", "db", "push", "--skip-generate"], {
+      cwd: REPO_ROOT,
+      env: process.env,
+      stdio: "pipe",
+    });
+  } catch (err) {
+    const e = err as { stdout?: Buffer; stderr?: Buffer };
+    throw new Error(`prisma db push to the test database failed:\n${e.stdout}\n${e.stderr}`);
+  }
+
+  const { prisma } = await import("@webhooklab/db");
+  const rows = await prisma.$queryRaw<{ db: string }[]>`SELECT current_database() AS db`;
+  const db = rows[0]?.db;
+  if (!db?.endsWith("_test")) throw new Error(`Refusing to truncate non-test database ${db}`);
+  await prisma.$executeRawUnsafe(`TRUNCATE ${TABLES.map((t) => `"${t}"`).join(", ")} CASCADE`);
+  await prisma.$disconnect();
 }

@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { ReplayEventSchema } from "@webhooklab/shared";
+import * as deliveryService from "../services/delivery.service";
 import * as eventService from "../services/event.service";
 import { parseId } from "../lib/ids";
 import { authenticate } from "../middleware/authenticate";
@@ -16,4 +18,11 @@ eventRouter.get("/:id", async (req, res) => {
 eventRouter.delete("/:id", async (req, res) => {
   await eventService.remove(workspaceOf(req).id, eventId(req.params.id));
   res.status(204).end();
+});
+
+eventRouter.post("/:id/replay", async (req, res) => {
+  const id = eventId(req.params.id);
+  const input = ReplayEventSchema.parse(req.body ?? {});
+  const { created, deliveries } = await deliveryService.replayEvent(workspaceOf(req).id, id, input);
+  res.status(created ? 201 : 200).json({ data: deliveries });
 });

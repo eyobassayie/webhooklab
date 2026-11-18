@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { MAX_REQUEST_SIZE } from "./constants";
+import {
+  DELIVERY_TIMEOUT_MS,
+  MAX_DELIVERY_ATTEMPTS,
+  MAX_REQUEST_SIZE,
+  RETRY_BASE_DELAY_MS,
+  RETRY_MAX_DELAY_MS,
+} from "./constants";
 
 const BaseEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -35,7 +41,17 @@ export const ApiEnvSchema = BaseEnvSchema.extend({
 }).refine(noPrivateDestinationsInProduction, productionMessage);
 export type ApiEnv = z.infer<typeof ApiEnvSchema>;
 
-export const WorkerEnvSchema = BaseEnvSchema.refine(noPrivateDestinationsInProduction, productionMessage);
+const positiveInt = (fallback: number) => z.coerce.number().int().positive().default(fallback);
+
+export const WorkerEnvSchema = BaseEnvSchema.extend({
+  WORKER_CONCURRENCY: positiveInt(5),
+  DELIVERY_MAX_ATTEMPTS: positiveInt(MAX_DELIVERY_ATTEMPTS),
+  DELIVERY_TIMEOUT_MS: positiveInt(DELIVERY_TIMEOUT_MS),
+  RETRY_BASE_DELAY_MS: positiveInt(RETRY_BASE_DELAY_MS),
+  RETRY_MAX_DELAY_MS: positiveInt(RETRY_MAX_DELAY_MS),
+  OUTBOX_POLL_INTERVAL_MS: positiveInt(1_000),
+  OUTBOX_BATCH_SIZE: positiveInt(100),
+}).refine(noPrivateDestinationsInProduction, productionMessage);
 export type WorkerEnv = z.infer<typeof WorkerEnvSchema>;
 
 /** Parse env or exit the process with a readable list of problems. */

@@ -3,6 +3,7 @@ import { prisma, type Prisma } from "@webhooklab/db";
 import { INGEST_METHODS } from "@webhooklab/shared";
 import { env } from "../env";
 import { AppError, notFound } from "../lib/errors";
+import { newDeliveries, writeDeliveries } from "../lib/outbox";
 import type { Realtime } from "../realtime";
 
 const allowed = new Set<string>(INGEST_METHODS);
@@ -61,18 +62,38 @@ export function ingestRouter(realtime: Realtime, ingestLimiter: RequestHandler) 
       const rawBody = Buffer.isBuffer(req.body) ? Uint8Array.from(req.body) : new Uint8Array(0);
 
       // Persist before acknowledging: a 202 means the event is durably stored.
-      const event = await prisma.incomingEvent.create({
-        data: {
-          endpointId: endpoint.id,
-          workspaceId: endpoint.workspaceId,
-          method: req.method,
-          headers: req.headers as Prisma.InputJsonObject,
-          query: req.query as Prisma.InputJsonObject,
-          rawBody,
-          contentType: req.get("content-type") ?? null,
-          sourceIp: req.ip ?? req.socket.remoteAddress ?? null,
-        },
-        select: { id: true, endpointId: true, method: true, contentType: true, receivedAt: true },
+      // The event, one Delivery per active destination and their OutboxEvents
+      // commit atomically; Redis is never touched here (the worker's outbox
+      // dispatcher publishes the jobs).
+      const event = await prisma.$transaction(async (tx) => {
+        const created = await tx.incomingEvent.create({
+          data: {
+            endpointId: endpoint.id,
+            workspaceId: endpoint.workspaceId,
+            method: req.method,
+            headers: req.headers as Prisma.InputJsonObject,
+            query: req.query as Prisma.InputJsonObject,
+            rawBody,
+            contentType: req.get("content-type") ?? null,
+            sourceIp: req.ip ?? req.socket.remoteAddress ?? null,
+          },
+          select: { id: true, endpointId: true, method: true, contentType: true, receivedAt: true },
+        });
+
+        const destinations = await tx.destination.findMany({
+          where: { workspaceId: endpoint.workspaceId, active: true },
+          select: { id: true },
+        });
+        await writeDeliveries(
+          tx,
+          newDeliveries(
+            created.id,
+            endpoint.workspaceId,
+            destinations.map((d) => d.id),
+            (destinationId) => `${created.id}:${destinationId}`,
+          ),
+        );
+        return created;
       });
 
       res.status(202).json({ data: { id: event.id, status: "received" } });

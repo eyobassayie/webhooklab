@@ -8,7 +8,8 @@ if (env.ALLOW_PRIVATE_DESTINATIONS) {
   logger.warn("ALLOW_PRIVATE_DESTINATIONS is enabled: destinations may target private/loopback addresses");
 }
 
-const { httpServer, io } = createServer();
+const server = createServer();
+const { httpServer } = server;
 
 httpServer.listen(env.PORT, () => {
   logger.info({ port: env.PORT }, `API listening on ${env.API_URL}`);
@@ -19,7 +20,7 @@ async function shutdown(signal: string) {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info({ signal }, "shutting down");
-  await new Promise<void>((resolve) => io.close(() => resolve())); // also closes httpServer
+  await server.close(); // Socket.IO + HTTP server + delivery events subscription
   await Promise.allSettled([prisma.$disconnect(), redis.quit()]);
   process.exit(0);
 }

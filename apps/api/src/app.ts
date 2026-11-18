@@ -95,7 +95,7 @@ export function createApp({ realtime = noopRealtime, rateLimit = {} }: AppOption
     }
   });
 
-  app.use("/api/v1", apiV1(authLimiter));
+  app.use("/api/v1", apiV1(authLimiter, realtime));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -1,24 +1,45 @@
 import { pino } from "pino";
 import { prisma } from "@webhooklab/db";
 import { WorkerEnvSchema, loadEnv } from "@webhooklab/shared";
+import { createWorkerRuntime } from "./runtime";
 
 const env = loadEnv(WorkerEnvSchema);
 
 const logger = pino({
   level: env.LOG_LEVEL,
   base: { service: "worker" },
+  redact: { paths: ["secret", "*.secret", "secretEncrypted", "*.secretEncrypted"], censor: "[REDACTED]" },
   timestamp: pino.stdTimeFunctions.isoTime,
 });
 
+if (env.ALLOW_PRIVATE_DESTINATIONS) {
+  logger.warn("ALLOW_PRIVATE_DESTINATIONS is enabled: deliveries may target private/loopback addresses");
+}
+
 await prisma.$queryRaw`SELECT 1`;
-logger.info("worker started (no jobs registered yet)");
 
-// Keep the process alive until queue consumers are added.
-const keepAlive = setInterval(() => {}, 1 << 30);
+const runtime = createWorkerRuntime({
+  redisUrl: env.REDIS_URL,
+  encryptionKey: env.ENCRYPTION_KEY,
+  logger,
+  ssrf: { allowPrivate: env.ALLOW_PRIVATE_DESTINATIONS },
+  concurrency: env.WORKER_CONCURRENCY,
+  maxAttempts: env.DELIVERY_MAX_ATTEMPTS,
+  retryBaseDelayMs: env.RETRY_BASE_DELAY_MS,
+  retryMaxDelayMs: env.RETRY_MAX_DELAY_MS,
+  timeoutMs: env.DELIVERY_TIMEOUT_MS,
+  outboxPollIntervalMs: env.OUTBOX_POLL_INTERVAL_MS,
+  outboxBatchSize: env.OUTBOX_BATCH_SIZE,
+});
+runtime.start();
+logger.info({ concurrency: env.WORKER_CONCURRENCY }, "worker started: outbox dispatcher + delivery worker");
 
+let shuttingDown = false;
 async function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   logger.info({ signal }, "shutting down");
-  clearInterval(keepAlive);
+  await runtime.stop();
   await prisma.$disconnect();
   process.exit(0);
 }
