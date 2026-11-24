@@ -21,6 +21,8 @@ const deliverySelect = {
 
 const deliveryNotFound = () => notFound("Delivery not found");
 const CANCELLABLE: DeliveryStatus[] = ["PENDING", "QUEUED", "RETRY_SCHEDULED"];
+/** Only finished deliveries can be retried; anything in flight already has a job coming. */
+const RETRYABLE: DeliveryStatus[] = ["SUCCEEDED", "FAILED", "CANCELLED"];
 
 export async function list(workspaceId: string, query: DeliveryQuery) {
   const where: Prisma.DeliveryWhereInput = {
@@ -29,18 +31,21 @@ export async function list(workspaceId: string, query: DeliveryQuery) {
     ...(query.destinationId && { destinationId: query.destinationId }),
     ...(query.eventId && { eventId: query.eventId }),
   };
-  const [total, data] = await Promise.all([
+  const [total, rows] = await Promise.all([
     prisma.delivery.count({ where }),
     prisma.delivery.findMany({
       where,
-      select: deliverySelect,
+      select: {
+        ...deliverySelect,
+        attempts: { orderBy: { attemptNumber: "desc" }, take: 1, select: { responseStatus: true } },
+      },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       skip: (query.page - 1) * query.limit,
       take: query.limit,
     }),
   ]);
   return {
-    data,
+    data: rows.map(({ attempts, ...d }) => ({ ...d, lastResponseStatus: attempts[0]?.responseStatus ?? null })),
     meta: { page: query.page, limit: query.limit, total, totalPages: Math.ceil(total / query.limit) },
   };
 }
@@ -67,17 +72,24 @@ export async function listAttempts(workspaceId: string, id: string) {
   });
 }
 
-/** Re-queues a delivery: status back to PENDING plus a new outbox row, atomically. */
+/**
+ * Re-queues a finished delivery: status back to PENDING plus a new outbox row,
+ * atomically. The conditional update means two concurrent retries (a double
+ * click) can't both enqueue: the second sees PENDING and gets a 409.
+ */
 export async function retry(workspaceId: string, id: string) {
   return prisma.$transaction(async (tx) => {
     const { count } = await tx.delivery.updateMany({
-      where: { id, workspaceId, status: { not: "PROCESSING" } },
+      where: { id, workspaceId, status: { in: RETRYABLE } },
       data: { status: "PENDING" },
     });
     if (count === 0) {
-      const exists = await tx.delivery.findFirst({ where: { id, workspaceId }, select: { id: true } });
-      if (!exists) throw deliveryNotFound();
-      throw new AppError(409, "DELIVERY_IN_PROGRESS", "Delivery is being processed; try again when it finishes");
+      const current = await tx.delivery.findFirst({ where: { id, workspaceId }, select: { status: true } });
+      if (!current) throw deliveryNotFound();
+      if (current.status === "PROCESSING") {
+        throw new AppError(409, "DELIVERY_IN_PROGRESS", "Delivery is being processed; try again when it finishes");
+      }
+      throw new AppError(409, "DELIVERY_ALREADY_QUEUED", `Delivery is already ${current.status}; it will be attempted shortly`);
     }
     await tx.outboxEvent.create({ data: deliveryRequested({ deliveryId: id, workspaceId }) });
     return tx.delivery.findUniqueOrThrow({ where: { id }, select: deliverySelect });

@@ -19,3 +19,7 @@ workspaceRouter.post("/", async (req, res) => {
 workspaceRouter.get("/:id", requireWorkspace("param"), async (req, res) => {
   res.json({ data: await workspaceService.getForMember(workspaceOf(req)) });
 });
+
+workspaceRouter.get("/:id/stats", requireWorkspace("param"), async (req, res) => {
+  res.json({ data: await workspaceService.stats(workspaceOf(req).id) });
+});

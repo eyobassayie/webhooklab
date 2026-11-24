@@ -1,11 +1,12 @@
 import { isUtf8 } from "node:buffer";
 import { Prisma, prisma } from "@webhooklab/db";
-import type { EventQuery } from "@webhooklab/shared";
+import type { EventListQuery } from "@webhooklab/shared";
 import { notFound } from "../lib/errors";
 
 export interface EventSummary {
   id: string;
   endpointId: string;
+  endpointName: string;
   method: string;
   contentType: string | null;
   sourceIp: string | null;
@@ -18,31 +19,34 @@ const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 /** Compare a timestamp(3) column (stored as UTC) against a JS Date, independent of session timezone. */
 const utc = (d: Date) => Prisma.sql`(${d.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
 
-/**
- * Lists an endpoint's events, newest first. Raw SQL because the search has to
- * look inside the bytea body, which Prisma's query API can't filter on.
- */
-export async function listForEndpoint(workspaceId: string, endpointId: string, query: EventQuery) {
+/** Lists one endpoint's events; 404 unless the endpoint is in this workspace. */
+export async function listForEndpoint(workspaceId: string, endpointId: string, query: Omit<EventListQuery, "endpointId">) {
   const endpoint = await prisma.endpoint.findFirst({
     where: { id: endpointId, workspaceId },
     select: { id: true },
   });
   if (!endpoint) throw notFound("Endpoint not found");
+  return list(workspaceId, { ...query, endpointId });
+}
 
-  const conditions = [
-    Prisma.sql`"endpointId" = ${endpointId}::uuid`,
-    Prisma.sql`"workspaceId" = ${workspaceId}::uuid`,
-  ];
-  if (query.method) conditions.push(Prisma.sql`"method" = ${query.method}`);
-  if (query.from) conditions.push(Prisma.sql`"receivedAt" >= ${utc(query.from)}`);
-  if (query.to) conditions.push(Prisma.sql`"receivedAt" <= ${utc(query.to)}`);
+/**
+ * Lists the workspace's events, newest first, optionally for one endpoint.
+ * Raw SQL because the search has to look inside the bytea body, which
+ * Prisma's query API can't filter on.
+ */
+export async function list(workspaceId: string, query: EventListQuery) {
+  const conditions = [Prisma.sql`e."workspaceId" = ${workspaceId}::uuid`];
+  if (query.endpointId) conditions.push(Prisma.sql`e."endpointId" = ${query.endpointId}::uuid`);
+  if (query.method) conditions.push(Prisma.sql`e."method" = ${query.method}`);
+  if (query.from) conditions.push(Prisma.sql`e."receivedAt" >= ${utc(query.from)}`);
+  if (query.to) conditions.push(Prisma.sql`e."receivedAt" <= ${utc(query.to)}`);
   if (query.search) {
     const like = `%${escapeLike(query.search)}%`;
     conditions.push(Prisma.sql`(
-      "contentType" ILIKE ${like}
-      OR "headers"::text ILIKE ${like}
-      OR position(convert_to(${query.search}::text, 'UTF8') in "rawBody") > 0
-      OR encode("rawBody", 'escape') ILIKE ${like}
+      e."contentType" ILIKE ${like}
+      OR e."headers"::text ILIKE ${like}
+      OR position(convert_to(${query.search}::text, 'UTF8') in e."rawBody") > 0
+      OR encode(e."rawBody", 'escape') ILIKE ${like}
     )`);
   }
   const where = Prisma.join(conditions, " AND ");
@@ -50,13 +54,14 @@ export async function listForEndpoint(workspaceId: string, endpointId: string, q
 
   const [countRows, rows] = await Promise.all([
     prisma.$queryRaw<{ total: bigint }[]>`
-      SELECT count(*) AS total FROM "IncomingEvent" WHERE ${where}`,
+      SELECT count(*) AS total FROM "IncomingEvent" e WHERE ${where}`,
     prisma.$queryRaw<EventSummary[]>`
-      SELECT "id", "endpointId", "method", "contentType", "sourceIp", "receivedAt",
-             octet_length("rawBody")::int AS "byteSize"
-      FROM "IncomingEvent"
+      SELECT e."id", e."endpointId", p."name" AS "endpointName", e."method", e."contentType",
+             e."sourceIp", e."receivedAt", octet_length(e."rawBody")::int AS "byteSize"
+      FROM "IncomingEvent" e
+      JOIN "Endpoint" p ON p."id" = e."endpointId"
       WHERE ${where}
-      ORDER BY "receivedAt" DESC, "id" DESC
+      ORDER BY e."receivedAt" DESC, e."id" DESC
       LIMIT ${query.limit} OFFSET ${offset}`,
   ]);
 

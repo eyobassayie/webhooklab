@@ -154,3 +154,71 @@ describe("Event inspector", () => {
     expectError(await api().get("/api/v1/events/not-a-uuid").set(scoped(a)), 404, "NOT_FOUND");
   });
 });
+
+describe("GET /api/v1/events (workspace-wide)", () => {
+  let a: RegisteredUser;
+  let b: RegisteredUser;
+  let first: CreatedEndpoint;
+  let second: CreatedEndpoint;
+  const sent: { id: string; endpointId: string }[] = [];
+
+  beforeAll(async () => {
+    a = await registerUser("evl-a");
+    b = await registerUser("evl-b");
+    first = await createEndpoint(a, { name: "Stripe" });
+    second = await createEndpoint(a, { name: "GitHub" });
+    const send = async (ep: CreatedEndpoint, method: "post" | "put", body: string) => {
+      const res = await api()[method](`/in/${ep.publicId}`).set("Content-Type", "application/json").send(body).expect(202);
+      sent.push({ id: res.body.data.id, endpointId: ep.id });
+    };
+    await send(first, "post", '{"type":"charge.succeeded"}');
+    await send(second, "post", '{"action":"opened"}');
+    await send(first, "put", '{"type":"charge.refunded"}');
+    // B's event must never show up for A.
+    const bEndpoint = await createEndpoint(b);
+    await api().post(`/in/${bEndpoint.publicId}`).send("b-secret-data").expect(202);
+  });
+
+  const list = (query = "", user = a) => api().get(`/api/v1/events${query}`).set(scoped(user));
+
+  it("lists events across all endpoints, newest first, with the endpoint name", async () => {
+    const res = await list();
+    expect(res.status).toBe(200);
+    expect(res.body.meta).toEqual({ page: 1, limit: 20, total: 3, totalPages: 1 });
+    expect(res.body.data.map((e: Summary) => e.id)).toEqual(sent.map((s) => s.id).reverse());
+    expect(res.body.data[0]).toMatchObject({ endpointId: first.id, endpointName: "Stripe", method: "PUT" });
+    expect(res.body.data[1]).toMatchObject({ endpointId: second.id, endpointName: "GitHub" });
+  });
+
+  it("filters by endpointId, method and search, and paginates", async () => {
+    const byEndpoint = await list(`?endpointId=${second.id}`);
+    expect(byEndpoint.body.data.map((e: Summary) => e.id)).toEqual([sent[1]!.id]);
+
+    const byMethod = await list("?method=put");
+    expect(byMethod.body.data.map((e: Summary) => e.id)).toEqual([sent[2]!.id]);
+
+    const bySearch = await list("?search=charge.");
+    expect(bySearch.body.meta.total).toBe(2);
+
+    const combined = await list(`?endpointId=${first.id}&method=POST&search=succeeded`);
+    expect(combined.body.data.map((e: Summary) => e.id)).toEqual([sent[0]!.id]);
+
+    const page2 = await list("?limit=2&page=2");
+    expect(page2.body.meta).toMatchObject({ page: 2, limit: 2, total: 3, totalPages: 2 });
+    expect(page2.body.data.map((e: Summary) => e.id)).toEqual([sent[0]!.id]);
+
+    expectError(await list("?endpointId=not-a-uuid"), 400, "VALIDATION_ERROR");
+  });
+
+  it("is workspace-scoped: another tenant sees nothing, even filtering by A's endpoint", async () => {
+    const asB = await list("", b);
+    expect(asB.body.meta.total).toBe(1);
+    expect(asB.body.data.map((e: Summary) => e.id)).not.toContain(sent[0]!.id);
+
+    const probing = await list(`?endpointId=${first.id}`, b);
+    expect(probing.status).toBe(200);
+    expect(probing.body.data).toEqual([]);
+
+    expectError(await list("", b).set("x-workspace-id", a.workspace.id), 404, "NOT_FOUND");
+  });
+});

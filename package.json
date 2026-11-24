@@ -5,6 +5,7 @@
   "scripts": {
     "dev:api": "pnpm --filter @webhooklab/api dev",
     "dev:worker": "pnpm --filter @webhooklab/worker dev",
+    "dev:web": "pnpm --filter @webhooklab/web dev",
     "typecheck": "pnpm -r typecheck",
     "db:generate": "pnpm --filter @webhooklab/db generate",
     "db:push": "pnpm --filter @webhooklab/db db:push",

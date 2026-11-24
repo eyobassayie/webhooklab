@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { ReplayEventSchema } from "@webhooklab/shared";
+import { EventListQuerySchema, ReplayEventSchema } from "@webhooklab/shared";
 import * as deliveryService from "../services/delivery.service";
 import * as eventService from "../services/event.service";
 import { parseId } from "../lib/ids";
@@ -10,6 +10,11 @@ export const eventRouter = Router();
 eventRouter.use(authenticate, requireWorkspace("header"));
 
 const eventId = (id: string | undefined) => parseId(id, "Event not found");
+
+eventRouter.get("/", async (req, res) => {
+  const query = EventListQuerySchema.parse(req.query);
+  res.json(await eventService.list(workspaceOf(req).id, query));
+});
 
 eventRouter.get("/:id", async (req, res) => {
   res.json({ data: await eventService.getOwned(workspaceOf(req).id, eventId(req.params.id)) });

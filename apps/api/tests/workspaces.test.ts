@@ -72,3 +72,63 @@ describe("/api/v1/workspaces", () => {
     });
   });
 });
+
+describe("GET /api/v1/workspaces/:id/stats", () => {
+  it("counts events, active endpoints/destinations and deliveries by status", async () => {
+    const { prisma } = await import("@webhooklab/db");
+    const a = await registerUser("stats");
+    const ws = a.workspace.id;
+
+    const endpoint = await prisma.endpoint.create({ data: { workspaceId: ws, publicId: `wh_stats${Date.now()}a`, name: "live" } });
+    await prisma.endpoint.create({ data: { workspaceId: ws, publicId: `wh_stats${Date.now()}b`, name: "paused", active: false } });
+    await prisma.endpoint.create({
+      data: { workspaceId: ws, publicId: `wh_stats${Date.now()}c`, name: "expired", expiresAt: new Date(Date.now() - 1000) },
+    });
+    const destination = await prisma.destination.create({
+      data: { workspaceId: ws, name: "d", url: "https://93.184.215.14/", secretEncrypted: "x:y:z" },
+    });
+    await prisma.destination.create({
+      data: { workspaceId: ws, name: "off", url: "https://93.184.215.14/", secretEncrypted: "x:y:z", active: false },
+    });
+    const event = await prisma.incomingEvent.create({
+      data: { endpointId: endpoint.id, workspaceId: ws, method: "POST", headers: {}, query: {}, rawBody: new Uint8Array(0) },
+    });
+    await prisma.incomingEvent.create({
+      data: { endpointId: endpoint.id, workspaceId: ws, method: "GET", headers: {}, query: {}, rawBody: new Uint8Array(0) },
+    });
+    const statuses = ["SUCCEEDED", "SUCCEEDED", "FAILED", "PENDING", "QUEUED", "PROCESSING", "RETRY_SCHEDULED", "CANCELLED"] as const;
+    for (const [i, status] of statuses.entries()) {
+      await prisma.delivery.create({
+        data: { eventId: event.id, destinationId: destination.id, workspaceId: ws, status, idempotencyKey: `stats:${ws}:${i}` },
+      });
+    }
+
+    const res = await api().get(`/api/v1/workspaces/${ws}/stats`).set(bearer(a.accessToken));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      data: {
+        incomingEvents: 2,
+        activeEndpoints: 1,
+        activeDestinations: 1,
+        succeededDeliveries: 2,
+        failedDeliveries: 1,
+        pendingDeliveries: 4,
+      },
+    });
+  });
+
+  it("returns zeros for an empty workspace and 404 for non-members", async () => {
+    const a = await registerUser("stats-empty");
+    const b = await registerUser("stats-other");
+    const own = await api().get(`/api/v1/workspaces/${a.workspace.id}/stats`).set(bearer(a.accessToken));
+    expect(own.body.data).toEqual({
+      incomingEvents: 0,
+      activeEndpoints: 0,
+      activeDestinations: 0,
+      succeededDeliveries: 0,
+      failedDeliveries: 0,
+      pendingDeliveries: 0,
+    });
+    expectError(await api().get(`/api/v1/workspaces/${a.workspace.id}/stats`).set(bearer(b.accessToken)), 404, "NOT_FOUND");
+  });
+});

@@ -2,6 +2,7 @@ import express, { Router, type Request, type RequestHandler } from "express";
 import { prisma, type Prisma } from "@webhooklab/db";
 import { INGEST_METHODS } from "@webhooklab/shared";
 import { env } from "../env";
+import { ACCESS_COOKIE, REFRESH_COOKIE } from "../lib/cookies";
 import { AppError, notFound } from "../lib/errors";
 import { newDeliveries, writeDeliveries } from "../lib/outbox";
 import type { Realtime } from "../realtime";
@@ -11,6 +12,25 @@ const allowed = new Set<string>(INGEST_METHODS);
 interface ResolvedEndpoint {
   id: string;
   workspaceId: string;
+}
+
+const SESSION_COOKIES = new Set([ACCESS_COOKIE, REFRESH_COOKIE]);
+
+/**
+ * Headers as captured, minus WebhookLab's own session cookies. Cookies aren't
+ * port-scoped, so a logged-in user's browser hitting an ingestion URL on the
+ * dashboard's host would otherwise store their access/refresh tokens in an event
+ * that every workspace member can read. Other cookies are kept verbatim.
+ */
+export function capturedHeaders(headers: Request["headers"]): Prisma.InputJsonObject {
+  const { cookie, ...rest } = headers;
+  if (typeof cookie !== "string") return rest as Prisma.InputJsonObject;
+  const kept = cookie
+    .split(";")
+    .filter((pair) => !SESSION_COOKIES.has(pair.split("=", 1)[0]!.trim()))
+    .map((pair) => pair.trim())
+    .filter(Boolean);
+  return (kept.length ? { ...rest, cookie: kept.join("; ") } : rest) as Prisma.InputJsonObject;
 }
 
 const publicIdOf = (req: Request) => {
@@ -71,7 +91,7 @@ export function ingestRouter(realtime: Realtime, ingestLimiter: RequestHandler) 
             endpointId: endpoint.id,
             workspaceId: endpoint.workspaceId,
             method: req.method,
-            headers: req.headers as Prisma.InputJsonObject,
+            headers: capturedHeaders(req.headers),
             query: req.query as Prisma.InputJsonObject,
             rawBody,
             contentType: req.get("content-type") ?? null,

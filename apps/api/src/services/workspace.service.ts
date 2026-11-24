@@ -34,3 +34,30 @@ export async function getForMember(workspace: { id: string; role: MembershipRole
   if (!found) throw notFound("Workspace not found");
   return { ...found, role: workspace.role };
 }
+
+const IN_FLIGHT = ["PENDING", "QUEUED", "PROCESSING", "RETRY_SCHEDULED"] as const;
+
+/** Dashboard counters for one workspace (caller must be a member). */
+export async function stats(workspaceId: string) {
+  const now = new Date();
+  const [incomingEvents, activeEndpoints, activeDestinations, byStatus] = await Promise.all([
+    prisma.incomingEvent.count({ where: { workspaceId } }),
+    prisma.endpoint.count({
+      where: { workspaceId, active: true, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+    }),
+    prisma.destination.count({ where: { workspaceId, active: true } }),
+    prisma.delivery.groupBy({ by: ["status"], where: { workspaceId }, _count: { _all: true } }),
+  ]);
+  const count = (statuses: readonly string[]) =>
+    byStatus.filter((g) => statuses.includes(g.status)).reduce((sum, g) => sum + g._count._all, 0);
+
+  return {
+    incomingEvents,
+    activeEndpoints,
+    activeDestinations,
+    succeededDeliveries: count(["SUCCEEDED"]),
+    failedDeliveries: count(["FAILED"]),
+    /** Not yet finished: PENDING, QUEUED, PROCESSING or RETRY_SCHEDULED. */
+    pendingDeliveries: count(IN_FLIGHT),
+  };
+}

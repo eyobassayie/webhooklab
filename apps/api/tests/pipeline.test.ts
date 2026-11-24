@@ -542,7 +542,10 @@ describe("delivery pipeline", () => {
       expect(page.body.data[0]).toMatchObject({
         destination: { id: expect.any(String), name: expect.any(String), url: expect.any(String) },
         event: { id: expect.any(String), method: "POST" },
+        lastResponseStatus: expect.any(Number),
       });
+      const failedRow = page.body.data.find((d: { destinationId: string }) => d.destinationId === dBad.id);
+      expect(failedRow.lastResponseStatus).toBe(400);
       expect(JSON.stringify(page.body)).not.toMatch(/secret/i);
 
       const failed = await http().get("/api/v1/deliveries?status=FAILED").set(scoped(a));
@@ -602,6 +605,38 @@ describe("delivery pipeline", () => {
         [2, 200],
       ]);
       expect(await prisma.outboxEvent.count({ where: { aggregateId: delivery.id } })).toBe(2);
+    });
+
+    it("rejects retrying an already-queued delivery with 409 DELIVERY_ALREADY_QUEUED", async () => {
+      const a = await registerUser("dl-retry-queued");
+      const destination = await insertDestination(a, route().url);
+      const event = await insertEvent(a);
+      for (const status of ["PENDING", "QUEUED", "RETRY_SCHEDULED"] as const) {
+        const d = await insertDelivery(event.id, destination.id, a.workspace.id, status);
+        expectError(await http().post(`/api/v1/deliveries/${d.id}/retry`).set(scoped(a)), 409, "DELIVERY_ALREADY_QUEUED");
+        expect(await prisma.outboxEvent.count({ where: { aggregateId: d.id } })).toBe(0);
+        expect((await prisma.delivery.findUniqueOrThrow({ where: { id: d.id } })).status).toBe(status);
+      }
+    });
+
+    it("a double-clicked retry enqueues exactly once", async () => {
+      const a = await registerUser("dl-retry-double");
+      const target = route({ status: 200 });
+      const destination = await insertDestination(a, target.url);
+      const event = await insertEvent(a);
+      const d = await insertDelivery(event.id, destination.id, a.workspace.id, "FAILED");
+
+      const results = await Promise.all(
+        Array.from({ length: 5 }, () => http().post(`/api/v1/deliveries/${d.id}/retry`).set(scoped(a))),
+      );
+      const statuses = results.map((r) => r.status).sort();
+      expect(statuses).toEqual([202, 409, 409, 409, 409]);
+      for (const r of results.filter((x) => x.status === 409)) {
+        expect(["DELIVERY_ALREADY_QUEUED", "DELIVERY_IN_PROGRESS"]).toContain(r.body.error.code);
+      }
+      expect(await prisma.outboxEvent.count({ where: { aggregateId: d.id } })).toBe(1);
+      await waitForStatus(d.id, "SUCCEEDED");
+      expect(target.hits()).toHaveLength(1);
     });
 
     it("rejects retrying a delivery that is PROCESSING with 409", async () => {

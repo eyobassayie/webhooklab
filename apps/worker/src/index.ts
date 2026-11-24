@@ -1,6 +1,6 @@
 import { pino } from "pino";
 import { prisma } from "@webhooklab/db";
-import { WorkerEnvSchema, loadEnv } from "@webhooklab/shared";
+import { WorkerEnvSchema, loadEnv } from "@webhooklab/shared/env";
 import { createWorkerRuntime } from "./runtime";
 
 const env = loadEnv(WorkerEnvSchema);

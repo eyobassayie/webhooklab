@@ -108,6 +108,29 @@ describe("ALL /in/:publicId", () => {
     expect(stored).toBe(0);
   });
 
+  it("never stores WebhookLab session cookies, but keeps other cookies", async () => {
+    const a = await registerUser("in-cookies");
+    const endpoint = await createEndpoint(a);
+    const publicId = endpoint.publicId;
+
+    const res = await api()
+      .post(`/in/${publicId}`)
+      .set("Cookie", "theme=dark; access_token=secret.jwt.value; refresh_token=opaque; sid=abc")
+      .send("x");
+    expect(res.status).toBe(202);
+    const only = await api()
+      .post(`/in/${publicId}`)
+      .set("Cookie", "access_token=secret.jwt.value")
+      .send("y");
+    expect(only.status).toBe(202);
+
+    const stored = await prisma.incomingEvent.findMany({ where: { endpointId: endpoint.id }, orderBy: { receivedAt: "asc" } });
+    const [mixed, sessionOnly] = stored.map((e) => e.headers as Record<string, unknown>);
+    expect(mixed?.cookie).toBe("theme=dark; sid=abc");
+    expect(JSON.stringify(stored.map((e) => e.headers))).not.toContain("secret.jwt.value");
+    expect(sessionOnly).not.toHaveProperty("cookie");
+  });
+
   it("does not apply CORS headers to ingestion", async () => {
     const a = await registerUser("in-cors");
     const ep = await createEndpoint(a);
