@@ -29,6 +29,24 @@ const productionMessage = {
   path: ["ALLOW_PRIVATE_DESTINATIONS"],
 };
 
+/**
+ * Express "trust proxy": "false" (default, the API faces clients directly), a hop
+ * count such as "1" (behind one reverse proxy, e.g. the bundled Nginx), or a
+ * comma-separated list of trusted proxy addresses/subnets. Decides which client
+ * IP rate limits and captured events see; never trust more hops than exist, or
+ * clients can spoof X-Forwarded-For.
+ */
+const TrustProxy = z
+  .string()
+  .trim()
+  .default("false")
+  .transform((v): boolean | number | string => {
+    if (v === "" || v === "false") return false;
+    if (v === "true") return true;
+    if (/^\d+$/.test(v)) return Number(v);
+    return v;
+  });
+
 export const ApiEnvSchema = BaseEnvSchema.extend({
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   JWT_ACCESS_SECRET: z.string().min(32),
@@ -38,6 +56,7 @@ export const ApiEnvSchema = BaseEnvSchema.extend({
   MAX_REQUEST_SIZE: z.coerce.number().int().positive().default(MAX_REQUEST_SIZE),
   RATE_LIMIT_INGEST_PER_MIN: z.coerce.number().int().positive().default(60),
   RATE_LIMIT_AUTH_PER_MIN: z.coerce.number().int().positive().default(60),
+  TRUST_PROXY: TrustProxy,
 }).refine(noPrivateDestinationsInProduction, productionMessage);
 export type ApiEnv = z.infer<typeof ApiEnvSchema>;
 
@@ -51,6 +70,12 @@ export const WorkerEnvSchema = BaseEnvSchema.extend({
   RETRY_MAX_DELAY_MS: positiveInt(RETRY_MAX_DELAY_MS),
   OUTBOX_POLL_INTERVAL_MS: positiveInt(1_000),
   OUTBOX_BATCH_SIZE: positiveInt(100),
+  /** Captured events (and their deliveries/attempts) older than this are deleted. */
+  EVENT_RETENTION_DAYS: positiveInt(7),
+  /** Published outbox rows are only an audit trail; they're pruned after this. */
+  OUTBOX_RETENTION_HOURS: positiveInt(24),
+  /** How often the retention job runs. */
+  RETENTION_INTERVAL_MS: positiveInt(60 * 60 * 1000),
 }).refine(noPrivateDestinationsInProduction, productionMessage);
 export type WorkerEnv = z.infer<typeof WorkerEnvSchema>;
 

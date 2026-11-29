@@ -41,9 +41,11 @@ export interface AppOptions {
     /** Redis key namespace; lets tests use isolated counters. */
     prefix?: string;
   };
+  /** Overrides TRUST_PROXY (tests). */
+  trustProxy?: boolean | number | string;
 }
 
-export function createApp({ realtime = noopRealtime, rateLimit = {} }: AppOptions = {}) {
+export function createApp({ realtime = noopRealtime, rateLimit = {}, trustProxy = env.TRUST_PROXY }: AppOptions = {}) {
   const prefix = rateLimit.prefix ?? "rl";
   // Ingestion is limited per endpoint: many unrelated senders can share an IP.
   const ingestLimiter = createRateLimiter({
@@ -58,6 +60,7 @@ export function createApp({ realtime = noopRealtime, rateLimit = {} }: AppOption
 
   const app = express();
   app.disable("x-powered-by");
+  app.set("trust proxy", trustProxy);
   app.use(
     pinoHttp({
       logger,

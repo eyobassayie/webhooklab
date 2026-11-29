@@ -1,3 +1,19 @@
+# Local infrastructure (always on):   docker compose up -d
+# Full production-like stack:         docker compose --profile full up --build
+#
+# Host ports are deliberately non-default (5435, 6380) so this never collides
+# with other local Postgres/Redis instances on 5432/5434/6379. The app services
+# talk to each other on the Compose network; only the web tier is published.
+
+x-app-env: &app-env
+  NODE_ENV: production
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: postgresql://postgres:postgres@postgres:5432/webhooklab_db?schema=public
+  REDIS_URL: redis://redis:6379
+  # Secrets come from the root .env (copy .env.example); the apps refuse to boot without them.
+  ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+  ALLOW_PRIVATE_DESTINATIONS: "false"
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -22,6 +38,92 @@ services:
     container_name: webhooklab-redis
     ports:
       - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # ── full profile ───────────────────────────────────────────────────
+
+  migrate:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: migrate
+    image: webhooklab/migrate:local
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/webhooklab_db?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: runtime
+    image: webhooklab/api:local
+    environment:
+      <<: *app-env
+      PORT: "4000"
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      # Public origin = the web tier, which serves the SPA and proxies /api, /in and /socket.io.
+      APP_URL: http://localhost:${WEB_PORT:-8080}
+      API_URL: http://localhost:${WEB_PORT:-8080}
+      TRUST_PROXY: "1"
+      MAX_REQUEST_SIZE: ${MAX_REQUEST_SIZE:-1048576}
+      RATE_LIMIT_INGEST_PER_MIN: ${RATE_LIMIT_INGEST_PER_MIN:-60}
+      RATE_LIMIT_AUTH_PER_MIN: ${RATE_LIMIT_AUTH_PER_MIN:-60}
+    expose:
+      - "4000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+      target: runtime
+    image: webhooklab/worker:local
+    environment:
+      <<: *app-env
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-5}
+      DELIVERY_MAX_ATTEMPTS: ${DELIVERY_MAX_ATTEMPTS:-5}
+      DELIVERY_TIMEOUT_MS: ${DELIVERY_TIMEOUT_MS:-5000}
+      EVENT_RETENTION_DAYS: ${EVENT_RETENTION_DAYS:-7}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  web:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      target: runtime
+    image: webhooklab/web:local
+    environment:
+      API_UPSTREAM: api:4000
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

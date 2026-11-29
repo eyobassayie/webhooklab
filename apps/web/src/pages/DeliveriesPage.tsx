@@ -126,7 +126,9 @@ function DeliveryDetail({ id, onChanged }: { id: string; onChanged: () => void }
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between gap-3 border-b border-zinc-800 px-5 py-3">
         <div className="flex min-w-0 items-center gap-2">
-          <DeliveryStatusBadge status={d.status} />
+          <span data-testid="delivery-status" data-status={d.status}>
+            <DeliveryStatusBadge status={d.status} />
+          </span>
           <Mono className="truncate text-zinc-300">{d.id}</Mono>
         </div>
         <div className="flex gap-2">

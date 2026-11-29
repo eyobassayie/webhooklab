@@ -92,6 +92,7 @@ model IncomingEvent {
 
   @@index([endpointId, receivedAt])
   @@index([workspaceId])
+  @@index([receivedAt]) // retention sweeps
 }
 
 // ─── Outbound delivery ───────────────────────────────────────────────

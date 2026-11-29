@@ -5,3 +5,4 @@ export * from "./delivery-processor";
 export * from "./http-client";
 export * from "./retry-policy";
 export * from "./events";
+export * from "./retention";

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { prisma } from "@webhooklab/db";
 import { MAX_REQUEST_SIZE } from "@webhooklab/shared";
+import request from "supertest";
+import { createApp } from "../src/app";
 import { api, createEndpoint, expectError, registerUser } from "./helpers";
 
 const storedEvent = (id: string) => prisma.incomingEvent.findUniqueOrThrow({ where: { id } });
@@ -129,6 +131,21 @@ describe("ALL /in/:publicId", () => {
     expect(mixed?.cookie).toBe("theme=dark; sid=abc");
     expect(JSON.stringify(stored.map((e) => e.headers))).not.toContain("secret.jwt.value");
     expect(sessionOnly).not.toHaveProperty("cookie");
+  });
+
+  it("records the socket address and ignores X-Forwarded-For unless a proxy is trusted", async () => {
+    const a = await registerUser("in-proxy");
+    const ep = await createEndpoint(a);
+    const direct = await api().post(`/in/${ep.publicId}`).set("X-Forwarded-For", "198.51.100.7").send("x");
+    expect((await storedEvent(direct.body.data.id)).sourceIp).not.toBe("198.51.100.7");
+
+    // Behind exactly one proxy (TRUST_PROXY=1), the proxy-appended client address is used,
+    // and anything a client prepended itself is still ignored.
+    const proxied = await request(createApp({ trustProxy: 1 }))
+      .post(`/in/${ep.publicId}`)
+      .set("X-Forwarded-For", "6.6.6.6, 198.51.100.7")
+      .send("x");
+    expect((await storedEvent(proxied.body.data.id)).sourceIp).toBe("198.51.100.7");
   });
 
   it("does not apply CORS headers to ingestion", async () => {

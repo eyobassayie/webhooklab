@@ -6,7 +6,8 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "postinstall": "prisma generate",
@@ -20,6 +21,7 @@
     "@prisma/client": "6.19.3"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "prisma": "6.19.3",
     "typescript": "^7.0.2"
   }

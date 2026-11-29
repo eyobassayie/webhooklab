@@ -3,6 +3,8 @@ export const MAX_REQUEST_SIZE = 1_048_576;
 
 /** BullMQ queue carrying `{ deliveryId, workspaceId }` jobs. */
 export const DELIVERY_QUEUE_NAME = "webhook-deliveries";
+/** Periodic housekeeping jobs (event retention). */
+export const MAINTENANCE_QUEUE_NAME = "webhooklab-maintenance";
 
 /** Max outbound delivery attempts per dispatch before a delivery is marked FAILED. */
 export const MAX_DELIVERY_ATTEMPTS = 5;

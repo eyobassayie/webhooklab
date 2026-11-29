@@ -1,0 +1,14 @@
+# Build context is the repo root; send only what the images need.
+**/node_modules
+**/dist
+**/.vite
+.git
+.github
+.env
+.env.*
+!.env.example
+**/*.log
+tests/e2e/test-results
+tests/e2e/playwright-report
+tests/e2e/.worker-*
+README.md
